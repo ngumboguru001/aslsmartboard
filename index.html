@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ASL Smart Board ELITE</title>
+<style>
+body{margin:0;font-family:Arial;background:#0f172a;color:#fff}
+header{text-align:center;padding:15px;background:#1e293b;font-size:22px}
+.top{display:flex;justify-content:space-between;padding:10px 20px;background:#020617}
+.container{display:flex;gap:15px;padding:15px;flex-wrap:wrap}
+.column{flex:1;min-width:280px;background:#1e293b;padding:10px;border-radius:10px}
+h2{text-align:center}
+input,button{border:none;border-radius:6px;padding:6px;margin-top:5px}
+input{width:100%}
+.add-btn{width:100%;background:#22c55e;color:#fff}
+.task{background:#334155;padding:8px;margin:8px 0;border-radius:6px;display:flex;justify-content:space-between;align-items:center}
+small{display:block;font-size:10px;color:#cbd5f5}
+.delete{background:red;color:#fff}
+.done{text-decoration:line-through;opacity:0.6}
+</style>
+</head>
+<body>
+
+<header>ASL SMART BOARD ELITE</header>
+<div class="top">
+<div id="user"></div>
+<div>Progress: <span id="progress">0%</span></div>
+</div>
+
+<div class="container">
+<div class="column" data-type="must">
+<h2>Must Do</h2>
+<input placeholder="Task" class="taskInput">
+<input type="date" class="dateInput">
+<button class="add-btn">Add</button>
+<div class="tasks"></div>
+</div>
+
+<div class="column" data-type="should">
+<h2>Should Do</h2>
+<input placeholder="Task" class="taskInput">
+<input type="date" class="dateInput">
+<button class="add-btn">Add</button>
+<div class="tasks"></div>
+</div>
+
+<div class="column" data-type="optional">
+<h2>Optional</h2>
+<input placeholder="Task" class="taskInput">
+<input type="date" class="dateInput">
+<button class="add-btn">Add</button>
+<div class="tasks"></div>
+</div>
+</div>
+
+<script>
+// LOGIN (keep this simple for now)
+let username = localStorage.getItem('asl_user');
+if (!username) {
+  username = prompt('Enter your name');
+  localStorage.setItem('asl_user', username);
+}
+document.getElementById('user').innerText = 'Welcome ' + username;
+
+// GLOBAL DATA
+let data = { must: [], should: [], optional: [] };
+
+// ================= LOAD TASKS =================
+async function loadTasks() {
+  const res = await fetch('http://localhost:3000/tasks/1');
+  const tasks = await res.json();
+
+  data = { must: [], should: [], optional: [] };
+
+  tasks.forEach(task => {
+    data[task.type].push(task);
+  });
+
+  render();
+  updateProgress();
+}
+
+// ================= CREATE TASK UI =================
+function createTask(task, type) {
+  const div = document.createElement('div');
+  div.className = 'task';
+
+  const left = document.createElement('div');
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.checked = task.done;
+
+  const text = document.createElement('span');
+  text.innerText = task.text;
+  if (task.done) text.classList.add('done');
+
+  // ✅ UPDATE TASK
+  checkbox.onchange = async () => {
+    await fetch(`http://localhost:3000/task/${task.id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        done: checkbox.checked,
+        type: type
+      })
+    });
+
+    loadTasks();
+  };
+
+  left.appendChild(checkbox);
+  left.appendChild(text);
+
+  const right = document.createElement('div');
+  right.innerHTML = `<small>${task.date || ''}</small>`;
+
+  // ✅ DELETE TASK
+  const del = document.createElement('button');
+  del.innerText = 'X';
+  del.className = 'delete';
+  del.onclick = async () => {
+    await fetch(`http://localhost:3000/task/${task.id}`, {
+      method: 'DELETE'
+    });
+
+    loadTasks();
+  };
+
+  right.appendChild(del);
+
+  div.appendChild(left);
+  div.appendChild(right);
+
+  // ================= DRAG =================
+  div.draggable = true;
+
+  div.ondragstart = () => {
+    window.dragTask = task;
+  };
+
+  return div;
+}
+
+// ================= RENDER =================
+function render() {
+  document.querySelectorAll('.column').forEach(col => {
+    const type = col.dataset.type;
+    const box = col.querySelector('.tasks');
+    box.innerHTML = '';
+
+    data[type].forEach(task => {
+      box.appendChild(createTask(task, type));
+    });
+  });
+}
+
+// ================= ADD TASK =================
+document.querySelectorAll('.column').forEach(col => {
+  const type = col.dataset.type;
+
+  col.querySelector('.add-btn').onclick = async () => {
+    const text = col.querySelector('.taskInput').value;
+    const date = col.querySelector('.dateInput').value;
+
+    if (!text) return;
+
+    // ✅ SAVE TO DATABASE
+    await fetch('http://localhost:3000/add-task', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        user_id: user.id,
+        text,
+        date,
+        type
+      })
+    });
+
+    col.querySelector('.taskInput').value = '';
+    col.querySelector('.dateInput').value = '';
+
+    loadTasks();
+  };
+
+  // ================= DROP =================
+  col.ondragover = e => e.preventDefault();
+
+  col.ondrop = async () => {
+    if (window.dragTask) {
+      await fetch(`http://localhost:3000/task/${window.dragTask.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          done: window.dragTask.done,
+          type: type
+        })
+      });
+
+      loadTasks();
+    }
+  };
+});
+
+// ================= PROGRESS =================
+function updateProgress() {
+  let total = 0, done = 0;
+
+  Object.values(data).forEach(arr => {
+    total += arr.length;
+    arr.forEach(t => {
+      if (t.done) done++;
+    });
+  });
+
+  let percent = total ? Math.round((done / total) * 100) : 0;
+  document.getElementById('progress').innerText = percent + '%';
+}
+
+// ================= NOTIFICATIONS =================
+if (Notification.permission !== "granted") {
+  Notification.requestPermission();
+}
+
+function checkReminders() {
+  let today = new Date().toISOString().split('T')[0];
+
+  Object.values(data).forEach(arr => {
+    arr.forEach(task => {
+      if (task.date === today && !task.done) {
+        new Notification('Reminder: ' + task.text);
+      }
+    });
+  });
+}
+app.get('/tasks/:user_id', (req, res) => {
+  const user_id = req.params.user_id;
+
+  db.query(
+    'SELECT * FROM tasks WHERE user_id = ?',
+    [user_id],
+    (err, results) => {
+      if (err) return res.status(500).send(err);
+      res.json(results);
+    }
+  );
+});
+app.post('/add-task', (req, res) => {
+  const { user_id, text, date, type } = req.body;
+
+  db.query(
+    'INSERT INTO tasks (user_id, text, date, type) VALUES (?, ?, ?, ?)',
+    [user_id, text, date, type],
+    (err, result) => {
+      if (err) return res.status(500).send(err);
+      res.send('Task added');
+    }
+  );
+});
+
+app.put('/task/:id', (req, res) => {
+  const id = req.params.id;
+  const { done, type } = req.body;
+
+  db.query(
+    'UPDATE tasks SET done = ?, type = ? WHERE id = ?',
+    [done, type, id],
+    (err, result) => {
+      if (err) return res.status(500).send(err);
+      res.send('Task updated');
+    }
+  );
+});
+app.delete('/task/:id', (req, res) => {
+  const id = req.params.id;
+
+  db.query(
+    'DELETE FROM tasks WHERE id = ?',
+    [id],
+    (err, result) => {
+      if (err) return res.status(500).send(err);
+      res.send('Task deleted');
+    }
+  );
+});
+// ================= INITIAL LOAD =================
+loadTasks();
+</script>
+</body>
+</html>
